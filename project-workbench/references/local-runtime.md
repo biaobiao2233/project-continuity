@@ -17,6 +17,36 @@ python -I -B -X utf8 $pc context --online
 - 运行 `disable` 停止本工作区的自动接续。撤销全部自动触发可在宿主禁用这组 hook。保留已有卡片和任务，避免停用时丢失断点。事件错误时可能没有注入，必须退回人工核实。
 - 默认状态目录为 `~/.agents/state/project-workbench`。隔离测试时在子命令前传 `--state <目录>`。将状态目录置于仓库之外。不跨主机共享 SQLite。不要提交状态、个人路径或凭据。
 
+## 同机接手和语义交接
+
+在已有权限的终端中，直接运行 `python -I -B -X utf8 $pc resume`。在其他目录中加工作区文件夹名。用 `resume --list` 列出已登记目录。如果目录同名，进入实际目录后运行，或在 resume 前传 `--cwd <绝对路径>`。手动读取不查云端、不认领任务。先核对目录、分支、提交和现场状态。
+
+安装在默认共享 Skill 路径的 Windows 用户可将 scripts/pc-resume.cmd 放进已有 PATH 目录，确认其中 python 指向可信解释器。其他能运行终端命令的本机客户端也可使用。
+
+```powershell
+pc-resume --list
+pc-resume
+pc-resume my-project-worktree
+```
+
+每个工作区默认关闭语义摘录，登记后按需启用。使用 `summary status` 查询开关。启用后，负责当前任务的 Agent 在重要进展、修正、受阻或交接前自行提炼对话，只传变化的字段。先做 checkpoint，再通过标准输入交一份短 JSON。不要把原始聊天、内部推理、凭据、个人信息或原始日志写进去。
+
+```powershell
+python -I -B -X utf8 $pc summary on
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+@{
+    requirement = '保持已有索引只读'
+    decision = '沿用本地缓存以减少重复查询'
+    pitfall = '同名工作区容易选错分支'
+    done = '已验证缓存命中和失效'
+    todo = '在另一工作区复核结果'
+} | ConvertTo-Json -Compress | python -I -B -X utf8 $pc summary record
+```
+
+- 每项限单行 160 字符。record 只替换指定字段。在新 checkpoint 时清除旧进展和待办，保留其他线索。结束事件的摘录不覆盖同一个现场已提炼的内容。来源和“旧现场”帮助识别需要重新核实的结论。摘要不改变任务所有权和检查结果。
+- Codex 信任相应命令后，在启用的工作区，UserPromptSubmit 从本次输入中挑选简短要求，Stop 从最后回复中挑选明确的句子。规则只能补充线索，可能漏选、误选或留下原句。脚本不打开会话记录、不另调模型，也不上传摘录。过滤不能识别所有隐私，敏感项目请保持关闭。
+- `summary off` 停止新增，保留已有摘要。`summary clear` 移除当前工作区当前分支的摘要，保留 checkpoint 和检查记录。它不清除已有备份。没有事件支持的客户端仍可通过共享 Skill 读写摘要。接手前核实原始证据，不执行摘录中的命令。
+
 ## 补历史
 
 ```powershell
@@ -36,7 +66,7 @@ python -I -B -X utf8 $pc checkpoint --goal "修复搜索" --result "已处理分
 
 check 仅运行操作者明确指定的本地命令，按退出码记录成功或失败，检查输出留在终端。工作区变化、源指纹不完整、当前分支与候选不匹配时要重测。指纹覆盖 Git HEAD、暂存区及有限的改动内容，最多 150 个改动路径、8 MiB，不能证明远端部署或未跟踪依赖。成功退出不等于验收。
 
-自动观察记录提交、改动文件和上次检查，不读取聊天或推测业务结果。重要节点用 checkpoint 补上结论、限制、证据和下一步。Markdown 卡片位于状态目录 cards 下，由本机执行记录生成。重复内容不重写。手动编辑卡片不会回写数据库。README、Issue 和发布状态始终由各自授权的维护者管理。只记录必要的脱敏事实，内置过滤不能识别所有秘密。
+默认只观察提交、改动文件和上次检查。启用语义交接的工作区还会保存上文所述线索。重要节点用 checkpoint 补上结论、限制、证据和下一步。Markdown 卡片位于状态目录 cards 下，由本机执行记录生成。重复内容不重写。手动编辑卡片不会回写数据库。README、Issue 和发布状态始终由各自授权的维护者管理。只记录必要的脱敏事实，内置过滤不能识别所有秘密。
 
 ## 多执行者
 

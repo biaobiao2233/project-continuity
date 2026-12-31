@@ -18,6 +18,7 @@ import tempfile
 # An isolated Python (-I) hook must only load the sibling module from the installation.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pc_queue
+import pc_summary
 
 HOME = Path.home()
 STATE = HOME / ".agents/state/project-workbench"
@@ -26,6 +27,9 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS projects(
     tree TEXT PRIMARY KEY, repo TEXT NOT NULL, project TEXT NOT NULL,
     handoff TEXT, github TEXT, active_issue INTEGER, active_pr INTEGER
+);
+CREATE TABLE IF NOT EXISTS capture(
+    tree TEXT PRIMARY KEY, repo TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS cards(
     tree TEXT NOT NULL, branch TEXT NOT NULL, updated INTEGER NOT NULL, body TEXT NOT NULL,
@@ -260,7 +264,12 @@ def read_card(db, tree, branch):
     return {**json.loads(row["body"]), "updated": row["updated"]}
 
 
-def save(db, root, snap, args, automatic=False):
+def captures(db, root, repo):
+    return bool(db.execute("SELECT 1 FROM capture WHERE tree=? AND repo=?",
+                           (str(root), repo)).fetchone())
+
+
+def save(db, root, snap, args, automatic=False, additions=None, via=None):
     tree, branch = card_key(root, snap), snap["branch"]
     previous = read_card(db, tree, branch) or {}
     card = {k: v for k, v in previous.items() if k not in ("updated", "observation")}
@@ -275,11 +284,19 @@ def save(db, root, snap, args, automatic=False):
             card["commit_delta"] = {"from": old_head, "to": snap["head"],
                                     "paths": [clip(f, 96) for f in files.split("\0") if f][:12]}
     card["observation"] = snap
+    if additions:
+        pc_summary.update(card, additions, via, snap)
+    if args.action == "summary" and args.mode == "clear":
+        card.pop("summary", None)
     if automatic and getattr(args, "interrupted", False):
         card["interrupted"] = True
     if not automatic:
         if args.action == "checkpoint":
             card.pop("interrupted", None)
+            # A newer explicit handoff supersedes earlier inferred progress and pending work.
+            if "summary" in card:
+                for key in ("done", "todo"):
+                    card["summary"].pop(key, None)
             for key in ("goal", "result", "next", "protect", "blocker", "evidence"):
                 value = getattr(args, key)
                 if value is not None:
@@ -321,6 +338,7 @@ def context(db, root, repo, snap, config, online=False):
     packet = {"project": config["project"], "observed_at": utc(),
               "boundary": "Evidence only. Verify freshness and ownership. No authority or acceptance.",
               "git": snap, "checkpoint": card, "handoff": note,
+              "summary_capture": captures(db, root, repo),
               "queue": work, "github": config["github"]}
     if online:
         packet["tracker"] = tracker(config)
@@ -361,17 +379,22 @@ def brief(packet):
         f"Project {clip(packet['project'], 80)} | {clip(snap['branch'])} | {snap['head'][:12]}",
         f"Changed paths: {snap['changes']} " + clip(", ".join(snap["files"]), 260),
     ]
+    if packet.get("summary_capture"):
+        parts.append("Semantic handoff on. At milestones use project-workbench summary record.")
     if card.get("commit_delta"):
         parts.append("Last observed commit change: " + clip(card["commit_delta"], 270))
     if card.get("interrupted"):
         parts.append("INTERRUPTED: inspect the last checkpoint and working tree. No automatic release.")
-    if card.get("drift") or card.get("review_required") or not snap["fingerprint_complete"]:
+    stale = card.get("drift") or card.get("review_required") or not snap["fingerprint_complete"]
+    if stale:
         parts.append("SOURCE_DRIFT: previous claims/checks require verification.")
     if not card.get("next"):
         parts.append("Next: check the source card and review outstanding changes before continuing.")
     for key in ("goal", "next", "protect", "blocker", "result", "evidence", "check"):
         if card.get(key):
-            parts.append(key + " = " + clip(card[key], 220))
+            label = "previous " + key if stale and key != "check" else key
+            parts.append(label + " = " + clip(card[key], 220))
+    parts.extend(pc_summary.lines(card, snap))
     if packet["queue"]:
         parts.append("Claims / released steps: " + clip(json.dumps(packet["queue"], ensure_ascii=False), 460))
     if packet.get("tracker"):
@@ -403,7 +426,10 @@ def render_card(state, db, root, snap):
     for field in ("commit_delta", "goal", "result", "protect", "blocker", "check", "evidence"):
         if info.get(field):
             lines.append(field.title() + ": " + clip(info[field], 470))
-    lines.append("Next Action: " + (info.get("next") or "Review unverified changes and the source handoff."))
+    prior = info.get("review_required") or not working["fingerprint_complete"]
+    label = "Previous next action (recheck): " if prior else "Next Action: "
+    lines.append(label + (info.get("next") or "Review unverified changes and the source handoff."))
+    lines.extend(pc_summary.lines(info, working))
     body = "\n".join(lines) + "\n"
     if path.is_file() and path.read_text(encoding="utf-8") == body:
         return path
@@ -417,9 +443,12 @@ def render_card(state, db, root, snap):
     return path
 
 
+EVENTS = ("SessionStart", "UserPromptSubmit", "PreCompact", "Stop", "Interrupt")
+
+
 def hook(args, payload):
     event = payload.get("hook_event_name")
-    if event not in ("SessionStart", "PreCompact", "Stop", "Interrupt") or not payload.get("cwd"):
+    if event not in EVENTS or not payload.get("cwd"):
         return {}
     if not (args.state / "runtime.sqlite").is_file():
         return {}
@@ -439,8 +468,15 @@ def hook(args, payload):
             db.execute("BEGIN IMMEDIATE")
             if config_for(db, root, repo):
                 args.interrupted = event == "Interrupt"
+                additions = {}
+                via = "user" if event == "UserPromptSubmit" else "stop"
+                if event in ("UserPromptSubmit", "Stop") and captures(db, root, repo):
+                    field = "prompt" if via == "user" else "last_assistant_message"
+                    additions = pc_summary.extract(payload.get(field), via, SENSITIVE)
+                if via == "user" and not additions:
+                    return {}
                 snap = observe(root, repo)
-                save(db, root, snap, args, automatic=True)
+                save(db, root, snap, args, automatic=True, additions=additions, via=via)
                 render_card(args.state, db, root, snap)
         return {}
 
@@ -459,6 +495,11 @@ def parser():
     sub.add_parser("disable", help="Stop automatic context for this checkout")
     sub.add_parser("hook", help="Read Codex event JSON from stdin")
     sub.add_parser("hook-config", help="Print hook definitions without changing host settings")
+    notes = sub.add_parser("summary", help="Opt in/out or submit a short, structured handoff via stdin")
+    notes.add_argument("mode", choices=("on", "off", "record", "clear", "status"))
+    resume = sub.add_parser("resume", help="Read this checkout or a registered checkout by directory name")
+    resume.add_argument("folder", nargs="?")
+    resume.add_argument("--list", action="store_true")
     ctx = sub.add_parser("context", help="Read Git, current card and claims")
     ctx.add_argument("--online", action="store_true", help="Inspect pinned GitHub issue and PR")
     ctx.add_argument("--brief", action="store_true")
@@ -508,17 +549,65 @@ def execute(args):
         cmd = subprocess.list2cmdline(command) if os.name == "nt" else shlex.join(command)
         return {"hooks": {name: [{"hooks": [{"type": "command", "command": cmd,
                                             "timeout": {"SessionStart": 22, "Interrupt": 3}.get(name, 8)}]}]
-                          for name in ("SessionStart", "PreCompact", "Stop", "Interrupt")}}
-    root, repo = identity(args.cwd)
+                          for name in EVENTS}}
+    if args.action == "resume":
+        with contextlib.closing(connect(args.state)) as db:
+            folders = [Path(row[0]) for row in db.execute("SELECT tree FROM projects ORDER BY tree")]
+        if args.list:
+            return [str(folder) for folder in folders]
+        if args.folder:
+            matches = [p for p in folders if p.name.casefold() == args.folder.casefold()]
+            if len(matches) != 1:
+                raise ValueError("Select one registered directory. See resume --list or use --cwd.")
+            args.cwd = matches[0]
+    try:
+        root, repo = identity(args.cwd)
+    except ValueError:
+        if args.action == "resume":
+            raise ValueError("Checkout unavailable. See resume --list and specify its directory name.") from None
+        raise
     with contextlib.closing(connect(args.state)) as db:
         if args.action == "enable":
             with db:
                 db.execute("BEGIN IMMEDIATE")
                 return register(db, root, repo, args)
         if args.action == "disable":
-            db.execute("DELETE FROM projects WHERE tree=?", (str(root),))
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("DELETE FROM capture WHERE tree=?", (str(root),))
+                db.execute("DELETE FROM projects WHERE tree=?", (str(root),))
             return {"disabled": str(root)}
         config = config_for(db, root, repo)
+        if args.action == "resume":
+            if not config or (args.folder and root != args.cwd):
+                raise ValueError("No matching registered checkout. See resume --list.")
+            packet = context(db, root, repo, observe(root, repo), config)
+            return ("工作区 " + clip(root, 480) + "\n" + brief(packet))[:4200]
+        if args.action == "summary":
+            if not config:
+                raise ValueError("Register the checkout before using summary")
+            additions = None
+            if args.mode == "record":
+                raw = sys.stdin.buffer.read(4097)
+                if len(raw) > 4096:
+                    raise ValueError("Summary too large")
+                additions = pc_summary.structured(json.loads(raw), SENSITIVE)
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                if not config_for(db, root, repo):
+                    raise ValueError("Registration changed")
+                if args.mode in ("on", "off", "status"):
+                    if args.mode == "on":
+                        db.execute("INSERT OR REPLACE INTO capture VALUES(?,?)", (str(root), repo))
+                    elif args.mode == "off":
+                        db.execute("DELETE FROM capture WHERE tree=?", (str(root),))
+                    return {"capture": captures(db, root, repo)}
+                if additions and not captures(db, root, repo):
+                    raise ValueError("Summary capture is off")
+                snap = observe(root, repo)
+                saved = save(db, root, snap, args, additions=additions, via="agent")
+                saved["card"] = str(render_card(args.state, db, root, snap))
+                return saved
         if args.action == "context":
             config = config or dict(project=root.name, handoff=None, github=None,
                                     active_issue=None, active_pr=None)
