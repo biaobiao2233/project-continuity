@@ -58,6 +58,8 @@ RC 不做：
 
 ## v3 — Runtime context injection / hooks
 
+本分支提供[本地实验实现](project-workbench/references/local-runtime.md)。已登记的 Git 工作区可通过 Codex hook 获取限长上下文。交接卡由本机观察和显式记录生成。EverOS 仅按需读取。任务认领适用于同机协作，跨设备继续使用现有 GitHub 流程。宿主发现、用户信任、实际会话触发分别验证。
+
 这是一个明确的长期方向：**不要把 Project Continuity 的正确使用建立在 Agent 是否愿意主动调用 Skill、主动打开 Project Spine、或是否完全遵循提示词之上。**
 
 当前 v1.x 仍以 Project Workbench Skill 作为工作流入口，但 invocation policy 已允许按 adapter 区分：ChatGPT/OpenAI adapter 可以使用 narrow implicit discovery，Codex / Claude Code 仍可保持显式调用。未来 runtime injection 的目标与“implicit Skill invocation”不同：

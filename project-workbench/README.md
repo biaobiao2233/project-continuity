@@ -1,6 +1,8 @@
 # Project Workbench v2 candidate
 
-Version: **2.0.0-rc.4**.
+Version: **2.0.0-rc.4** plus an unreleased local runtime.
+
+The [local runtime guide](references/local-runtime.md) covers opt-in context, read-only historical lookup, generated handoffs and transactional task claims across Git worktrees. Run `python -I -B -X utf8 project-workbench/scripts/continuity.py context --brief` from a checkout for an initial observation. The older snapshot checker remains independent.
 
 rc.4 makes Project Workbench a smaller cross-agent control plane:
 

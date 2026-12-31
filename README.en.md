@@ -1,5 +1,7 @@
 # Project Continuity
 
+[Local runtime preview](project-workbench/references/local-runtime.md) · opt-in Codex context, scoped memory hints, generated handoffs and transactional claims across local worktrees. See `python -I -B -X utf8 project-workbench/scripts/continuity.py --help`.
+
 **A cross-agent project memory and handoff protocol for long-running work.**
 
 [中文](README.md) · [Current system](docs/CURRENT-SYSTEM.zh-CN.md) · [Agent setup](docs/AGENT-SETUP.zh-CN.md) · [Specification](docs/SPECIFICATION.zh-CN.md) · [Templates](docs/TEMPLATES.md) · [EverOS / multi-project integration](docs/EVEROS-INTEGRATION.md) · [Roadmap](ROADMAP.md)

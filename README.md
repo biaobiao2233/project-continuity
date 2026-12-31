@@ -4,6 +4,10 @@
 
 [English](README.en.md) · [当前实用系统](docs/CURRENT-SYSTEM.zh-CN.md) · [Agent 安装/迁移](docs/AGENT-SETUP.zh-CN.md) · [规范](docs/SPECIFICATION.zh-CN.md) · [模板](docs/TEMPLATES.md) · [多会话协调](docs/COORDINATION.zh-CN.md) · [EverOS / 多项目联动](docs/EVEROS-INTEGRATION.md) · [路线图](ROADMAP.md)
 
+## 本地接续工具（开发中）
+
+在仓库根目录运行 `python -I -B -X utf8 project-workbench/scripts/continuity.py context --brief`，查看当前分支、提交、改动和交接线索。见[本地接续指南](project-workbench/references/local-runtime.md)，包含 Codex 会话事件、可选 EverOS 检索、交接卡与多工作区任务认领。默认不启动后台服务，不发布到 GitHub。
+
 ## 宣传片
 
 https://github.com/user-attachments/assets/33304125-2ee3-4a0c-be0d-aebf209cf959
