@@ -301,6 +301,34 @@ class Runtime(unittest.TestCase):
         self.cli("enable", root=alt)
         self.cli("resume", self.root.name, code=2)
 
+    @unittest.skipUnless(os.name == "nt", "Codex Windows hook launcher")
+    def test_windows_shell_hook(self):
+        # Exercise the same shell boundary as the host, including spaces, a
+        # literal dollar sign and an apostrophe. Running python directly misses this.
+        self.state = self.base / "O'Brien $state (local)"
+        self.cli("enable")
+        self.cli("summary", "on")
+        config = self.cli("hook-config")["hooks"]
+        shells = [path for exe in ("pwsh.exe", "powershell.exe") if (path := shutil.which(exe))]
+        self.assertTrue(shells)
+        for shell in shells:
+            with self.subTest(shell=shell):
+                def run(event, **extra):
+                    command = config[event][0]["hooks"][0]["command"]
+                    payload = json.dumps(dict(hook_event_name=event, cwd=str(self.root), **extra))
+                    proc = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", command],
+                                          cwd=self.root, input=payload.encode("utf8"), capture_output=True,
+                                          env=self.env, timeout=20)
+                    self.assertEqual(proc.returncode, 0, proc.stderr[:200])
+                    return json.loads(proc.stdout.decode("utf8").strip())
+                self.assertEqual(run("UserPromptSubmit", prompt="别动生产。"), {})
+                self.assertEqual(run("Stop", last_assistant_message="决定：只读验证。"), {})
+                self.assertEqual(run("PreCompact"), {})
+                self.assertEqual(run("Interrupt"), {})
+                packet = run("SessionStart")["hookSpecificOutput"]["additionalContext"]
+                for required in ("只读验证", "别动生产", "INTERRUPTED", "Next Action: run tests"):
+                    self.assertIn(required, packet)
+
     def test_generated_hook(self):
         hooks = self.cli("hook-config")["hooks"]
         self.assertEqual(set(hooks), {"SessionStart", "UserPromptSubmit", "PreCompact", "Stop", "Interrupt"})

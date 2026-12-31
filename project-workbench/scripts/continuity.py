@@ -541,12 +541,23 @@ def parser():
     return p
 
 
+def hook_command(command):
+    """Windows Codex executes hooks with PowerShell, not CreateProcess directly."""
+    if os.name != "nt":
+        import shlex
+        return shlex.join(command)
+    # Use literal arguments, including a quoted executable after the call operator.
+    # PowerShell treats typographic single quotes as delimiters too.
+    if any(re.search(r"[\r\n\u2018-\u201b]", part) for part in command):
+        raise ValueError("Use Windows hook paths without line breaks or typographic quotes")
+    return "& " + " ".join("'" + part.replace("'", "''") + "'" for part in command)
+
+
 def execute(args):
     if args.action == "hook-config":
-        import shlex
         command = [sys.executable, "-I", "-B", "-X", "utf8", str(Path(__file__).resolve()),
                    "--state", str(args.state.resolve()), "hook"]
-        cmd = subprocess.list2cmdline(command) if os.name == "nt" else shlex.join(command)
+        cmd = hook_command(command)
         return {"hooks": {name: [{"hooks": [{"type": "command", "command": cmd,
                                             "timeout": {"SessionStart": 22, "Interrupt": 3}.get(name, 8)}]}]
                           for name in EVENTS}}

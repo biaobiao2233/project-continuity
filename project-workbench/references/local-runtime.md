@@ -14,6 +14,7 @@ python -I -B -X utf8 $pc context --online
 - 未登记也能手动读当前 Git 状态和根目录 HANDOFF.md、README.md 中的 Fast Resume 或 Handoff Card。仅处理第一个匹配区段。已有 Memo 时，登记时加 `--handoff <绝对路径.md>` 指向它。GitHub 参数均可省略，只有明确绑定了编号才会用 gh 只读核对该项。重新 enable 会替换该工作区的绑定。
 - 自动触发只对登记过的工作区生效。另一个 worktree 需要单独登记，切换分支自动选卡。项目身份含 Git 公共目录和 origin 摘要。更换 origin 前先释放认领，核对身份后用 `disable` 和 `enable` 重新绑定。
 - `hook-config` 输出供本地 Codex 使用的 hooks.json 片段，不自动授信。使用安装后的稳定绝对路径生成。合并前检查现有 hook，避免覆盖或重复注册。在 Codex 中审阅并信任命令后，新会话、恢复和压缩后的 SessionStart 会注入最多 4200 字符的摘要。PreCompact、Stop 和支持 Interrupt 的宿主在中断时保存观察，可用 `context --brief` 随时核对。其他宿主可直接调用 CLI。
+- Windows 上 Codex 通过 PowerShell 执行命令。请用当前版本的 `hook-config` 生成带调用运算符 `&` 的命令，避免带空格的解释器路径解析失败。替换旧命令后需要重新审阅信任。用新会话验证能否自动读到项目、分支和待办。
 - 运行 `disable` 停止本工作区的自动接续。撤销全部自动触发可在宿主禁用这组 hook。保留已有卡片和任务，避免停用时丢失断点。事件错误时可能没有注入，必须退回人工核实。
 - 默认状态目录为 `~/.agents/state/project-workbench`。隔离测试时在子命令前传 `--state <目录>`。将状态目录置于仓库之外。不跨主机共享 SQLite。不要提交状态、个人路径或凭据。
 
